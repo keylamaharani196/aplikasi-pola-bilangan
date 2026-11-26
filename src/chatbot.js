@@ -5,7 +5,7 @@
    ===================================================== */
 
 // 1. ALAMAT BACKEND
-const API_URL = "http://localhost:3000/chat";
+const API_URL = "https://script.google.com/macros/s/AKfycbzEfZUIGPG1Ygb65oxk9uF13mgfjnzd2ppuzli70pYZNz1aSjsLGcdVkKTT1JNHd4MS/exec";
 
 // 2. MENGAMBIL ELEMEN HTML
 const toggle = document.getElementById("chat-toggle");
@@ -163,8 +163,8 @@ form?.addEventListener("submit", async (event) => {
             method: "POST",
 
             headers: {
-                "Content-Type": "application/json"
-            },
+    "Content-Type": "text/plain;charset=utf-8"
+},
 
             body: JSON.stringify({
                 message: pesan,
