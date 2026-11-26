@@ -7,8 +7,11 @@ const cors = require("cors");
 const app = express();
 
 const PORT = process.env.PORT || 3000;
-const API_KEY = process.env.GEMINI_API_KEY;
-const MODEL = "gemini-3.5-flash-lite";
+const API_KEY = process.env.HCNSEC_API_KEY;
+
+const BASE_URL = "https://api.hcnsec.cn/v1";
+const MODEL = "DeepSeek-V4.1-Flash";
+const TIMEOUT = 90000;
 
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
@@ -35,26 +38,25 @@ app.get("/status", (req, res) => {
 
 // CHATBOT KAK ARITMA
 app.post("/chat", async (req, res) => {
-    try {
-        if (!API_KEY) {
-            return res.status(500).json({
-                success: false,
-                error: "API Key Gemini belum diatur di .env"
-            });
-        }
+    if (!API_KEY) {
+        return res.status(500).json({
+            success: false,
+            error: "API Key HCNSEC belum diatur di file .env."
+        });
+    }
 
-        const { message } = req.body;
+    const { message } = req.body;
 
-        if (typeof message !== "string" || !message.trim()) {
-            return res.status(400).json({
-                success: false,
-                error: "Pesan tidak boleh kosong."
-            });
-        }
+    if (typeof message !== "string" || !message.trim()) {
+        return res.status(400).json({
+            success: false,
+            error: "Pesan tidak boleh kosong."
+        });
+    }
 
-        console.log("Pesan masuk:", message);
+    console.log("Pesan masuk:", message);
 
-        const systemPrompt = `
+    const systemPrompt = `
 Kamu adalah Kak Aritma, asisten pembelajaran matematika
 di aplikasi MathLearn untuk siswa SMP.
 
@@ -65,87 +67,72 @@ Tugasmu:
 4. Menjelaskan langkah penyelesaian secara bertahap.
 5. Bersikap ramah dan mendukung siswa.
 
-Jawablah dengan jelas dan terstruktur.
+Jawablah dengan jelas, terstruktur, dan mudah dipahami.
 `;
 
-        // BATAS WAKTU 30 DETIK
-        const controller = new AbortController();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), TIMEOUT);
 
-        const timeout = setTimeout(() => {
-            controller.abort();
-        }, 30000);
-
-        let response;
-
-        try {
-            response = await fetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "x-goog-api-key": API_KEY
-                    },
-                    body: JSON.stringify({
-                        systemInstruction: {
-                            parts: [
-                                { text: systemPrompt }
-                            ]
+    try {
+        const response = await fetch(
+            `${BASE_URL}/chat/completions`,
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${API_KEY}`
+                },
+                body: JSON.stringify({
+                    model: MODEL,
+                    messages: [
+                        {
+                            role: "system",
+                            content: systemPrompt
                         },
-                        contents: [
-                            {
-                                role: "user",
-                                parts: [
-                                    { text: message.trim() }
-                                ]
-                            }
-                        ],
-                        generationConfig: {
-                            maxOutputTokens: 1024
+                        {
+                            role: "user",
+                            content: message.trim()
                         }
-                    }),
-                    signal: controller.signal
-                }
-            );
-        } finally {
-            clearTimeout(timeout);
+                    ],
+                    max_tokens: 1024,
+                    temperature: 0.7
+                }),
+                signal: controller.signal
+            }
+        );
+
+        const raw = await response.text();
+
+        let data;
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            data = { raw };
         }
 
-        const data = await response.json();
-
-        // PENANGANAN ERROR GEMINI
         if (!response.ok) {
-            console.error("Gemini Error:", data);
+            console.error("HCNSEC ERROR");
+            console.error("HTTP STATUS:", response.status);
+            console.error("DETAIL:", JSON.stringify(data, null, 2));
 
-            const status = response.status;
-
-            let pesanError = data.error?.message ||
-                "Gemini sedang mengalami gangguan.";
-
-            if (status === 400 || status === 403) {
-                pesanError = "API Key tidak valid atau akses API bermasalah.";
-            } else if (status === 429) {
-                pesanError = "Batas penggunaan Gemini tercapai. Coba lagi nanti.";
-            } else if (status === 503) {
-                pesanError = "Gemini sedang sibuk. Silakan coba beberapa saat lagi.";
-            }
-
-            return res.status(status).json({
+            return res.status(response.status).json({
                 success: false,
-                error: pesanError
+                error:
+                    data.error?.message ||
+                    data.message ||
+                    `Permintaan API gagal dengan HTTP ${response.status}.`
             });
         }
 
-        // AMBIL JAWABAN AI
-        const jawaban = data.candidates?.[0]?.content?.parts
-            ?.map(part => part.text || "")
-            .join("")
-            .trim();
+        const jawaban =
+            data.choices?.[0]?.message?.content?.trim();
 
         if (!jawaban) {
+            console.error("Respons API:", data);
+
             return res.status(502).json({
                 success: false,
-                error: "Gemini belum memberikan jawaban."
+                error: "API berhasil merespons, tetapi jawaban Kak Aritma kosong."
             });
         }
 
@@ -157,19 +144,22 @@ Jawablah dengan jelas dan terstruktur.
         });
 
     } catch (error) {
-        console.error("Chatbot Error:", error);
+        console.error("CHATBOT ERROR:", error);
 
         if (error.name === "AbortError") {
             return res.status(504).json({
                 success: false,
-                error: "Waktu tunggu AI habis. Silakan coba lagi."
+                error: "Permintaan melewati batas waktu 90 detik."
             });
         }
 
         return res.status(500).json({
             success: false,
-            error: "Terjadi kesalahan pada backend."
+            error: "Tidak dapat menghubungi layanan AI. Periksa koneksi dan konfigurasi backend."
         });
+
+    } finally {
+        clearTimeout(timeout);
     }
 });
 
